@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Eiris</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Eiris">
+<meta name="theme-color" content="#07101d">
+<style>
+:root{--bg:#07101d;--panel:#0f1b2e;--line:#1d3350;--ink:#e6f1ff;--dim:#7d93b2;--arc:#6fd6ff;--hot:#ffb347;}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(120% 70% at 50% 38%,#0e2038 0%,var(--bg) 65%);color:var(--ink);font:16px/1.45 -apple-system,"Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 0}
+h1{font-size:18px;font-weight:600;letter-spacing:.08em;margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+.icon{background:none;border:1px solid var(--line);border-radius:10px;padding:6px 12px;color:var(--dim)}
+#log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:8px 0;max-width:640px;width:100%;margin:0 auto}
+.m{max-width:85%;padding:10px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.m.u{align-self:flex-end;background:#12304f;border-color:#235985}
+.m.t{align-self:center;background:none;border:none;color:var(--dim);font-size:13px}
+.m.e{border-color:#8a3a3a;color:#ffb3b3}
+#stage{display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 0 8px}
+#orb{width:112px;height:112px;border-radius:50%;border:2px solid var(--arc);background:radial-gradient(circle,#bfeeff 0 9%,#3aa9dd 10% 24%,transparent 25%),repeating-conic-gradient(from 0deg,rgba(111,214,255,.35) 0 12deg,transparent 12deg 30deg);box-shadow:0 0 28px rgba(111,214,255,.35),inset 0 0 22px rgba(111,214,255,.25);transition:box-shadow .2s,border-color .2s}
+#orb.listen{border-color:var(--hot);box-shadow:0 0 44px rgba(255,179,71,.6),inset 0 0 26px rgba(255,179,71,.35);animation:pulse 1s ease-in-out infinite}
+#orb.think{animation:spin 1.6s linear infinite}
+#orb.talk{animation:pulse .6s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.06)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#orb{animation:none!important}}
+#state{color:var(--dim);font-size:14px;min-height:20px}
+form{display:flex;gap:8px;max-width:640px;width:100%;margin:0 auto;padding-bottom:10px}
+input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:12px;font-size:16px}
+input:focus-visible,button:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+.go{background:var(--arc);color:#04121f;border:0;border-radius:12px;padding:0 18px;font-weight:600}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;width:min(92vw,460px);padding:20px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog h2{margin:0 0 4px;font-size:18px}
+dialog p{color:var(--dim);font-size:13px;margin:4px 0 12px}
+label{display:block;font-size:13px;color:var(--dim);margin:12px 0 4px}
+code{background:#0a1626;padding:2px 6px;border-radius:6px;word-break:break-all;color:var(--arc)}
+.row{display:flex;gap:8px;margin-top:16px}
+.row button{flex:1;padding:11px;border-radius:12px;border:1px solid var(--line);background:none}
+.row .primary{background:var(--arc);color:#04121f;border:0;font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>EIRIS</h1>
+  <button class="icon" id="setBtn" aria-label="Settings">Settings</button>
+</header>
+
+<main id="log" aria-live="polite"></main>
+
+<div id="stage">
+  <button id="orb" aria-label="Tap to talk"></button>
+  <div id="state">Tap the ring and speak</div>
+</div>
+
+<form id="f">
+  <input id="txt" placeholder="Or type here" autocomplete="off" enterkeyhint="send">
+  <button class="go">Send</button>
+</form>
+
+<dialog id="dlg">
+  <h2>Setup</h2>
+  <p>Keys stay in this browser only. Set a monthly spending limit in the Anthropic console.</p>
+  <label for="key">Anthropic API key</label>
+  <input id="key" type="password" placeholder="sk-ant-..." autocomplete="off">
+  <label for="cid">Spotify client ID</label>
+  <input id="cid" placeholder="From developer.spotify.com" autocomplete="off">
+  <p>Add this exact address as a Redirect URI in your Spotify app: <code id="uri"></code></p>
+  <div class="row">
+    <button id="save" class="primary">Save</button>
+    <button id="spBtn">Connect Spotify</button>
+  </div>
+  <div class="row"><button id="close">Close</button></div>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const S = {
+  get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }
+};
+const MODEL = 'claude-sonnet-5-5';
+const REDIRECT = location.origin + location.pathname;
+const SYS = "You are Eiris, a calm, witty personal assistant speaking aloud. Reply in one to three short sentences with no markdown, lists or emoji. Use the Spotify tools whenever the user asks to play, pause, skip or ask about music. The user's own playlists are searched first. If a tool fails, say plainly what to fix.";
+const TOOLS = [
+  { name: 'play_music', description: "Start playing music on the user's Spotify. For the user's own playlists use type 'playlist' and the exact name.", input_schema: { type: 'object', properties: { query: { type: 'string' }, type: { type: 'string', enum: ['playlist', 'track', 'artist', 'album'] } }, required: ['query', 'type'] } },
+  { name: 'player_control', description: 'Control current Spotify playback.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'next', 'previous'] } }, required: ['action'] } },
+  { name: 'now_playing', description: 'What is playing on Spotify right now.', input_schema: { type: 'object', properties: {} } }
+];
+let msgs = [], busy = false;
+
+/* ---------- UI helpers ---------- */
+function say(text, cls = '') {
+  const d = document.createElement('div');
+  d.className = 'm ' + cls; d.textContent = text;
+  $('#log').append(d); d.scrollIntoView({ block: 'end' });
+}
+function setState(mode, label) { $('#orb').className = mode; $('#state').textContent = label; }
+function speak(text) {
+  return new Promise(res => {
+    if (!('speechSynthesis' in window)) return res();
+    const u = new SpeechSynthesisUtterance(text);
+    u.onend = u.onerror = res;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  });
+}
+
+/* ---------- Spotify (PKCE login, Web API) ---------- */
+const b64 = a => btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function spLogin() {
+  const v = b64(crypto.getRandomValues(new Uint8Array(32)));
+  S.set('verifier', v);
+  const c = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v))));
+  location.href = 'https://accounts.spotify.com/authorize?' + new URLSearchParams({
+    client_id: S.get('cid'), response_type: 'code', redirect_uri: REDIRECT,
+    code_challenge_method: 'S256', code_challenge: c,
+    scope: 'user-modify-playback-state user-read-playback-state playlist-read-private'
+  });
+}
+async function spToken(body) {
+  const r = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: S.get('cid'), ...body })
+  });
+  const j = await r.json();
+  if (j.access_token) {
+    S.set('at', j.access_token); S.set('exp', String(Date.now() + j.expires_in * 1000 - 60000));
+    if (j.refresh_token) S.set('rt', j.refresh_token);
+  }
+  return j;
+}
+async function sp(path, opt = {}) {
+  if (!S.get('at')) throw new Error('Spotify is not connected. Open Settings and tap Connect Spotify.');
+  if (Date.now() > +S.get('exp') && S.get('rt')) await spToken({ grant_type: 'refresh_token', refresh_token: S.get('rt') });
+  const r = await fetch('https://api.spotify.com/v1' + path, { ...opt, headers: { Authorization: 'Bearer ' + S.get('at'), 'Content-Type': 'application/json' } });
+  const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
+  j._s = r.status; return j;
+}
+async function playBody(body) {
+  let r = await sp('/me/player/play', { method: 'PUT', body: JSON.stringify(body) });
+  if (r._s === 404) {
+    const d = await sp('/me/player/devices');
+    const dev = (d.devices || [])[0];
+    if (!dev) return { error: 'No Spotify device found. Open the Spotify app on this iPad, play any song once, then try again.' };
+    r = await sp('/me/player/play?device_id=' + dev.id, { method: 'PUT', body: JSON.stringify(body) });
+  }
+  if (r._s === 403) return { error: 'Spotify Premium is required to control playback.' };
+  return r._s < 300 ? { ok: true } : { error: 'Spotify error ' + r._s };
+}
+async function run(name, a) {
+  try {
+    if (name === 'play_music') {
+      const q = a.query.trim().toLowerCase();
+      if (a.type === 'playlist') {
+        const p = await sp('/me/playlists?limit=50');
+        const hit = (p.items || []).find(x => x && x.name.toLowerCase() === q) || (p.items || []).find(x => x && x.name.toLowerCase().includes(q));
+        if (hit) { const r = await playBody({ context_uri: hit.uri }); return r.ok ? { playing: hit.name } : r; }
+      }
+      const type = a.type;
+      const s = await sp('/search?limit=1&type=' + type + '&q=' + encodeURIComponent(a.query));
+      const it = (s[type + 's'] || {}).items?.[0];
+      if (!it) return { error: 'Nothing found for ' + a.query };
+      const r = await playBody(type === 'track' ? { uris: [it.uri] } : { context_uri: it.uri });
+      return r.ok ? { playing: it.name } : r;
+    }
+    if (name === 'player_control') {
+      const m = { pause: ['PUT', 'pause'], resume: ['PUT', 'play'], next: ['POST', 'next'], previous: ['POST', 'previous'] }[a.action];
+      const r = await sp('/me/player/' + m[1], { method: m[0] });
+      return r._s < 300 ? { ok: true } : { error: 'Spotify error ' + r._s + '. Is the Spotify app open?' };
+    }
+    if (name === 'now_playing') {
+      const r = await sp('/me/player/currently-playing');
+      return r.item ? { track: r.item.name, artist: r.item.artists.map(x => x.name).join(', ') } : { nothing: true };
+    }
+    return { error: 'Unknown tool' };
+  } catch (e) { return { error: e.message }; }
+}
+
+/* ---------- Claude ---------- */
+async function ask(text) {
+  msgs.push({ role: 'user', content: text });
+  for (let i = 0; i < 5; i++) {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': S.get('key'), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: MODEL, max_tokens: 400, system: SYS, tools: TOOLS, messages: msgs })
+    });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error.message);
+    msgs.push({ role: 'assistant', content: j.content });
+    const uses = j.content.filter(c => c.type === 'tool_use');
+    if (!uses.length) return j.content.filter(c => c.type === 'text').map(c => c.text).join(' ').trim();
+    const results = [];
+    for (const u of uses) results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(await run(u.name, u.input)) });
+    msgs.push({ role: 'user', content: results });
+  }
+  return 'That took too many steps. Try again.';
+}
+function trim() {
+  while (msgs.length > 20) {
+    msgs.shift();
+    while (msgs.length && !(msgs[0].role === 'user' && typeof msgs[0].content === 'string')) msgs.shift();
+  }
+}
+async function handle(text) {
+  if (busy || !text.trim()) return;
+  if (!S.get('key')) { $('#dlg').showModal(); return; }
+  busy = true; say(text, 'u'); setState('think', 'Thinking');
+  try {
+    const reply = await ask(text); trim();
+    say(reply); setState('talk', 'Speaking'); await speak(reply);
+  } catch (e) { say(e.message, 'e'); }
+  busy = false; setState('', 'Tap the ring and speak');
+}
+
+/* ---------- Voice input ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+$('#orb').onclick = async () => {
+  try { navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch {}
+  if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('')); // unlock audio on iOS
+  if (!SR) { say('Voice input is not supported in this browser. Use Safari, or type instead.', 'e'); return; }
+  if (busy) { speechSynthesis.cancel(); return; }
+  if (rec) { rec.stop(); return; }
+  rec = new SR(); rec.lang = 'en-US'; rec.interimResults = false;
+  let got = '';
+  rec.onresult = e => { got = e.results[0][0].transcript; };
+  rec.onerror = e => {
+    if (e.error === 'no-speech' || e.error === 'aborted') return;
+    const help = {
+      'not-allowed': 'Allow the microphone: iPad Settings > Safari > Microphone > Allow, and tap Allow when asked.',
+      'service-not-allowed': 'iPad blocks speech here. Turn on Settings > General > Keyboard > Enable Dictation and Settings > Siri > Dictation. If you opened this from the Home Screen icon, open it in Safari instead. Or tap the mic on the keyboard of the text box below.',
+      'audio-capture': 'No microphone found or it is in use by another app.',
+      'network': 'Speech recognition needs an internet connection.'
+    }[e.error] || ('Microphone problem: ' + e.error);
+    say(help, 'e');
+  };
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost') say('The microphone only works on an https address, such as GitHub Pages, not a downloaded file.', 'e');
+  rec.onend = () => { rec = null; setState('', 'Tap the ring and speak'); if (got) handle(got); };
+  setState('listen', 'Listening'); rec.start();
+};
+$('#f').onsubmit = e => { e.preventDefault(); const v = $('#txt').value; $('#txt').value = ''; handle(v); };
+
+/* ---------- Settings ---------- */
+$('#uri').textContent = REDIRECT;
+$('#setBtn').onclick = () => { $('#key').value = S.get('key'); $('#cid').value = S.get('cid'); $('#dlg').showModal(); };
+$('#close').onclick = () => $('#dlg').close();
+$('#save').onclick = () => { S.set('key', $('#key').value.trim()); S.set('cid', $('#cid').value.trim()); $('#dlg').close(); say('Settings saved.', 't'); };
+$('#spBtn').onclick = () => { S.set('key', $('#key').value.trim()); S.set('cid', $('#cid').value.trim()); if (!S.get('cid')) return; spLogin(); };
+
+(async () => {
+  const code = new URLSearchParams(location.search).get('code');
+  if (code) {
+    const j = await spToken({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: S.get('verifier') });
+    history.replaceState({}, '', REDIRECT);
+    say(j.access_token ? 'Spotify connected.' : 'Spotify login failed. Check the client ID and redirect address.', j.access_token ? 't' : 'e');
+  }
+  if (!S.get('key')) say('Welcome. Open Settings to add your keys.', 't');
+  else say('At your service. Try "play my playlist #01".', 't');
+})();
+</script>
+</body>
+</html>
